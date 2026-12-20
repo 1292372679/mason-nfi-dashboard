@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NFI X8 现货模拟·1500U</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0b0f17;color:#e6edf3;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+.wrap{max-width:1180px;margin:0 auto;padding:20px 16px 48px}h1{font-size:26px;margin:8px 0 4px}.sub{color:#8b949e;font-size:13px;margin-bottom:16px}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:#f85149;margin-right:6px}.dot.on{background:#3fb950}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px;margin-bottom:22px}
+.card{background:#121826;border:1px solid #21293d;border-radius:12px;padding:14px}.card .k{color:#8b949e;font-size:12px;margin-bottom:6px}.card .v{font-size:20px;font-weight:700;word-break:break-all}.card .s{color:#8b949e;font-size:12px;margin-top:4px}
+.pos{color:#3fb950}.neg{color:#f85149}h2{font-size:17px;margin:22px 0 10px}
+.tblwrap{overflow-x:auto;background:#121826;border:1px solid #21293d;border-radius:12px}
+table{width:100%;border-collapse:collapse;font-size:13px;white-space:nowrap}th,td{padding:9px 12px;text-align:right;border-bottom:1px solid #1c2436}th{color:#8b949e;font-weight:600}th:first-child,td:first-child{text-align:left}
+.empty{padding:26px;text-align:center;color:#8b949e}.err{background:#3d1418;border:1px solid #f85149;border-radius:10px;padding:12px;margin-bottom:14px;display:none}
+</style></head><body><div class="wrap">
+<h1>NFI X8 现货模拟·1500U</h1>
+<div class="sub"><span id="dot" class="dot"></span><span id="state">连接中…</span> · <span id="updated">尚未更新</span> · 每60秒自动刷新 · 白名单 <span id="wl">-</span> 对</div>
+<div id="err" class="err"></div>
+<div class="cards" id="cards"></div>
+<h2>当前持仓</h2><div class="tblwrap" id="openBox"></div>
+<h2>交易记录</h2><div class="tblwrap" id="tradesBox"></div>
+<h2>近30天每日盈亏</h2><div class="tblwrap" id="dailyBox"></div>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+const num=(v,d=2)=>v==null||isNaN(+v)?'-':(+v).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
+const signed=(v,d=2,suf='')=>v==null||isNaN(+v)?'-':((+v>0?'+':'')+num(v,d)+suf);
+const cls=v=>v==null||isNaN(+v)||+v===0?'':(+v>0?'pos':'neg');
+const esc=s=>String(s??'-').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const dt=s=>{if(!s)return'-';const d=new Date(String(s).replace(' ','T')+(String(s).includes('Z')||String(s).includes('+')?'':'Z'));return isNaN(d)?esc(s):d.toLocaleString('zh-CN',{hour12:false});};
+const price=v=>v==null||isNaN(+v)?'-':(+v>=100?num(v,2):+v>=1?num(v,4):(+v).toPrecision(5));
+function card(k,v,s='',c=''){return `<div class="card"><div class="k">${k}</div><div class="v ${c}">${v}</div>${s?`<div class="s">${s}</div>`:''}</div>`;}
+async function load(){
+ try{
+  const r=await fetch('/api/status',{cache:'no-store'});const d=await r.json();
+  const online=d.ping&&d.ping.status==='pong';
+  $('dot').className='dot'+(online?' on':'');$('state').textContent=online?'状态在线':'状态离线';
+  $('updated').textContent='更新于 '+new Date(d.ts||Date.now()).toLocaleString('zh-CN',{hour12:false});
+  const wl=d.whitelist&&Array.isArray(d.whitelist.whitelist)?d.whitelist.whitelist.length:(d.whitelist&&d.whitelist.length);$('wl').textContent=wl??'-';
+  const errs=['ping','status','profit','balance','count','daily','trades','whitelist'].filter(k=>d[k]&&d[k].error);
+  $('err').style.display=errs.length?'block':'none';if(errs.length)$('err').textContent='部分数据获取失败：'+errs.join(', ');
+  const bal=d.balance||{},prof=d.profit||{},cnt=d.count||{};
+  const open=Array.isArray(d.status)?d.status:[];
+  const trades=d.trades&&Array.isArray(d.trades.trades)?d.trades.trades:[];
+  const closed=trades.filter(t=>!t.is_open);
+  const floatPnl=open.reduce((a,t)=>a+(+t.profit_abs||0),0);
+  const total=bal.total_bot??bal.total;
+  const start=bal.starting_capital;
+  const cum=prof.profit_all_coin??prof.profit_closed_coin;
+  const closedCount=prof.closed_trade_count??closed.length;
+  const wins=prof.winning_trades??closed.filter(t=>+t.profit_abs>0).length;
+  const losses=prof.losing_trades??closed.filter(t=>+t.profit_abs<0).length;
+  const winrate=prof.winrate!=null?prof.winrate*100:((wins+losses)?wins/(wins+losses)*100:null);
+  const best=closed.length?closed.reduce((a,t)=>+t.profit_abs>+a.profit_abs?t:a):null;
+  const worst=closed.length?closed.reduce((a,t)=>+t.profit_abs<+a.profit_abs?t:a):null;
+  const first=prof.first_trade_date||(trades.length?trades[trades.length-1].open_date:null);
+  const latest=prof.latest_trade_date||(trades.length?trades[0].open_date:null);
+  $('cards').innerHTML=[
+   card('模拟总资产',num(total)+' U',start!=null?'起始 '+num(start)+' U':''),
+   card('累计盈亏',signed(cum,2,' U'),prof.profit_all_percent_mean!=null?'平均 '+signed(prof.profit_all_percent_mean,2,'%'):'',cls(cum)),
+   card('已平仓盈亏',signed(prof.profit_closed_coin,2,' U'),'',cls(prof.profit_closed_coin)),
+   card('浮动盈亏',signed(floatPnl,2,' U'),open.length?open.length+' 个持仓':'无持仓',cls(floatPnl)),
+   card('已平仓',closedCount+' 笔','总交易 '+(prof.trade_count??trades.length)+' 笔'),
+   card('胜 / 负',wins+' 胜 / '+losses+' 负'),
+   card('胜率',winrate==null?'-':num(winrate,1)+'%'),
+   card('当前持仓',(cnt.current??open.length)+' / '+(cnt.max??'-'),cnt.total_stake!=null?'占用 '+num(cnt.total_stake)+' U':''),
+   card('最佳单笔',best?signed(best.profit_abs,2,' U'):'-',best?esc(best.pair)+' · '+signed((best.profit_ratio??0)*100,2,'%'):'',best?cls(best.profit_abs):''),
+   card('最差单笔',worst?signed(worst.profit_abs,2,' U'):'-',worst?esc(worst.pair)+' · '+signed((worst.profit_ratio??0)*100,2,'%'):'',worst?cls(worst.profit_abs):''),
+   card('平均持仓',prof.avg_duration?esc(prof.avg_duration):'-'),
+   card('首次交易',first?dt(first):'-'),
+   card('最近交易',latest?dt(latest):'-')
+  ].join('');
+  $('openBox').innerHTML=open.length?`<table><tr><th>币种</th><th>买入价</th><th>现价</th><th>金额 (U)</th><th>浮盈 (U)</th><th>浮盈 %</th><th>开仓时间</th></tr>${open.map(t=>{const pct=t.profit_pct??(t.profit_ratio!=null?t.profit_ratio*100:null);return `<tr><td>${esc(t.pair)}</td><td>${price(t.open_rate)}</td><td>${price(t.current_rate)}</td><td>${num(t.stake_amount)}</td><td class="${cls(t.profit_abs)}">${signed(t.profit_abs)}</td><td class="${cls(pct)}">${signed(pct,2,'%')}</td><td>${dt(t.open_date)}</td></tr>`;}).join('')}</table>`:'<div class="empty">等待抄底信号</div>';
+  $('tradesBox').innerHTML=trades.length?`<table><tr><th>币种</th><th>状态</th><th>买入</th><th>卖出</th><th>盈亏 U</th><th>盈亏 %</th><th>平仓原因</th><th>时间</th></tr>${trades.map(t=>{const pct=t.profit_ratio!=null?t.profit_ratio*100:null;return `<tr><td>${esc(t.pair)}</td><td>${t.is_open?'持仓中':'已平仓'}</td><td>${price(t.open_rate)}</td><td>${t.is_open?'-':price(t.close_rate)}</td><td class="${cls(t.profit_abs)}">${signed(t.profit_abs)}</td><td class="${cls(pct)}">${signed(pct,2,'%')}</td><td>${esc(t.exit_reason||t.enter_tag||'-')}</td><td>${dt(t.close_date||t.open_date)}</td></tr>`;}).join('')}</table>`:'<div class="empty">还没有交易记录</div>';
+  const daily=d.daily&&Array.isArray(d.daily.data)?d.daily.data:[];
+  $('dailyBox').innerHTML=daily.length?`<table><tr><th>日期</th><th>当日盈亏 (U)</th><th>当日盈亏 %</th><th>起始余额 (U)</th></tr>${[...daily].reverse().map(x=>`<tr><td>${esc(x.date)}</td><td class="${cls(x.abs_profit)}">${signed(x.abs_profit)}</td><td class="${cls(x.rel_profit)}">${x.rel_profit==null?'-':signed(x.rel_profit*100,2,'%')}</td><td>${num(x.starting_balance)}</td></tr>`).join('')}</table>`:'<div class="empty">暂无每日盈亏数据</div>';
+ }catch(e){$('dot').className='dot';$('state').textContent='状态离线';$('err').style.display='block';$('err').textContent='数据加载失败：'+e;}
+}
+load();setInterval(load,60000);
+</script></body></html>
